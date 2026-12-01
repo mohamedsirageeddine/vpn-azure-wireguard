@@ -1,0 +1,11 @@
+# Client WireGuard : {{ item.name }} - genere par Ansible
+[Interface]
+PrivateKey = {{ wg_keys[item.name ~ '_private'] }}
+Address = {{ item.ip }}/24
+DNS = {{ wg_client_dns }}
+
+[Peer]
+PublicKey = {{ wg_keys['server_public'] }}
+Endpoint = {{ ansible_host }}:{{ wg_port }}
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25

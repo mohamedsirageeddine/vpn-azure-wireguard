@@ -1,0 +1,70 @@
+name: CI - Verification
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+  TF_VAR_ssh_public_key_path: keys/azure_vpn.pub
+
+jobs:
+  terraform:
+    name: Terraform fmt / validate / plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        run: terraform plan -input=false -no-color -lock-timeout=5m | tee plan.txt
+
+      - name: Resume du plan
+        if: always()
+        run: |
+          {
+            echo "### Terraform plan"
+            echo '```'
+            grep -E '^(Plan:|No changes)' plan.txt || echo "voir les logs"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ansible:
+    name: Ansible syntax-check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Ansible
+        run: pipx install --include-deps ansible
+
+      - name: Syntax check
+        run: |
+          printf '[vpn]\nvpn-server ansible_host=127.0.0.1\n' > inventory.ini
+          ansible-playbook site.yml --syntax-check
+          ansible-playbook monitoring.yml --syntax-check

@@ -1,0 +1,92 @@
+---
+- name: Configurer le serveur VPN WireGuard
+  hosts: vpn
+  become: true
+
+  tasks:
+    - name: Installer WireGuard et unattended-upgrades
+      ansible.builtin.apt:
+        name: [wireguard, unattended-upgrades]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Activer le forwarding IPv4
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_forward
+        value: "1"
+        sysctl_file: /etc/sysctl.d/99-wireguard.conf
+        reload: true
+
+    - name: Generer les paires de cles (si absentes)
+      ansible.builtin.shell: |
+        umask 077
+        wg genkey | tee {{ item }}_private.key | wg pubkey > {{ item }}_public.key
+      args:
+        chdir: /etc/wireguard
+        creates: "/etc/wireguard/{{ item }}_private.key"
+      loop: "{{ wg_all_peers }}"
+
+    - name: Lire les cles
+      ansible.builtin.slurp:
+        src: "/etc/wireguard/{{ item.0 }}_{{ item.1 }}.key"
+      loop: "{{ wg_all_peers | product(['private', 'public']) | list }}"
+      register: wg_keys_raw
+      no_log: true
+
+    - name: Construire le dictionnaire des cles
+      ansible.builtin.set_fact:
+        wg_keys: "{{ wg_keys | default({}) | combine({ item.item.0 ~ '_' ~ item.item.1: (item.content | b64decode | trim) }) }}"
+      loop: "{{ wg_keys_raw.results }}"
+      no_log: true
+
+    - name: Deployer wg0.conf
+      ansible.builtin.template:
+        src: templates/wg0.conf.j2
+        dest: "/etc/wireguard/{{ wg_interface }}.conf"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Redemarrer WireGuard
+
+    - name: Activer et demarrer WireGuard
+      ansible.builtin.systemd:
+        name: "wg-quick@{{ wg_interface }}"
+        enabled: true
+        state: started
+
+    - name: Creer le dossier local des configs clients
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/clients"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Generer les .conf clients
+      ansible.builtin.template:
+        src: templates/client.conf.j2
+        dest: "{{ playbook_dir }}/clients/{{ item.name }}.conf"
+        mode: "0600"
+      loop: "{{ wg_clients }}"
+      loop_control:
+        label: "{{ item.name }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+  handlers:
+    - name: Redemarrer WireGuard
+      ansible.builtin.systemd:
+        name: "wg-quick@{{ wg_interface }}"
+        state: restarted
+
+  post_tasks:
+    - name: Etat du tunnel
+      ansible.builtin.command: wg show
+      register: wg_show
+      changed_when: false
+
+    - name: Afficher wg show
+      ansible.builtin.debug:
+        var: wg_show.stdout_lines

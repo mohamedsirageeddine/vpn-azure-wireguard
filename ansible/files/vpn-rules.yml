@@ -1,0 +1,42 @@
+groups:
+  - name: vpn
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "node_exporter ne repond plus"
+
+      - alert: WireGuardDown
+        expr: wireguard_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "L'interface WireGuard ne repond plus"
+
+      - alert: WireGuardMetricsStale
+        expr: time() - wireguard_collect_timestamp_seconds > 300
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Les metriques WireGuard ne sont plus mises a jour"
+
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Moins de 15% d'espace disque libre"
+
+      - alert: HighMemory
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memoire utilisee a plus de 90%"

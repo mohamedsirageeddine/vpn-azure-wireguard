@@ -1,0 +1,12 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# Ansible : secrets et fichiers generes
+ansible/clients/
+ansible/credentials/
+ansible/inventory.ini
+*.retry

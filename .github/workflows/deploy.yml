@@ -1,0 +1,75 @@
+name: CD - Deploiement
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+  TF_VAR_ssh_public_key_path: keys/azure_vpn.pub
+
+jobs:
+  deploy:
+    name: Terraform apply + Ansible
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve -input=false -lock-timeout=5m
+
+      - name: Cle SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/azure_vpn
+          chmod 600 ~/.ssh/azure_vpn
+
+      - name: Installer Ansible
+        run: pipx install --include-deps ansible
+
+      - name: Inventaire depuis Terraform
+        working-directory: ansible
+        run: bash gen_inventory.sh ..
+
+      - name: Attendre SSH
+        working-directory: ansible
+        run: |
+          for i in $(seq 1 20); do
+            ansible vpn -m ping && exit 0
+            echo "SSH pas pret, nouvel essai dans 15 s"; sleep 15
+          done
+          exit 1
+
+      - name: Ansible - WireGuard
+        working-directory: ansible
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: ansible-playbook site.yml
+
+      - name: Ansible - Monitoring
+        working-directory: ansible
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: ansible-playbook monitoring.yml

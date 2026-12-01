@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Exporte l'etat WireGuard pour le collecteur textfile de node_exporter (gere par Ansible)
+set -u
+DIR=/var/lib/prometheus/node-exporter
+IFACE={{ wg_interface }}
+declare -A NAMES=(
+{% for c in wg_clients %}
+  ["{{ c.ip }}/32"]="{{ c.name }}"
+{% endfor %}
+)
+TMP=$(mktemp -p "$DIR" .wireguard.XXXXXX)
+NOW=$(date +%s)
+UP=0
+DUMP=$(wg show "$IFACE" dump 2>/dev/null) && UP=1
+{
+  echo "# HELP wireguard_up 1 si l'interface WireGuard repond"
+  echo "# TYPE wireguard_up gauge"
+  echo "wireguard_up $UP"
+  echo "# HELP wireguard_collect_timestamp_seconds Heure de la derniere collecte"
+  echo "# TYPE wireguard_collect_timestamp_seconds gauge"
+  echo "wireguard_collect_timestamp_seconds $NOW"
+  echo "# TYPE wireguard_peer_last_handshake_seconds gauge"
+  echo "# TYPE wireguard_peer_receive_bytes_total counter"
+  echo "# TYPE wireguard_peer_transmit_bytes_total counter"
+  echo "# TYPE wireguard_peer_connected gauge"
+  if [ "$UP" = 1 ]; then
+    while IFS=$'\t' read -r pub psk endpoint allowed hs rx tx ka; do
+      name=${NAMES[$allowed]:-unknown}
+      l="peer=\"$name\",allowed_ips=\"$allowed\""
+      echo "wireguard_peer_last_handshake_seconds{$l} $hs"
+      echo "wireguard_peer_receive_bytes_total{$l} $rx"
+      echo "wireguard_peer_transmit_bytes_total{$l} $tx"
+      if [ "$hs" -gt 0 ] && [ $((NOW - hs)) -lt 180 ]; then c=1; else c=0; fi
+      echo "wireguard_peer_connected{$l} $c"
+    done < <(printf '%s\n' "$DUMP" | tail -n +2)
+  fi
+} > "$TMP"
+chmod 0644 "$TMP"
+mv "$TMP" "$DIR/wireguard.prom"

@@ -1,0 +1,15 @@
+# Fichier gere par Ansible - ne pas modifier a la main
+[Interface]
+Address = {{ wg_server_ip }}/24
+ListenPort = {{ wg_port }}
+PrivateKey = {{ wg_keys['server_private'] }}
+PostUp = iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; iptables -t nat -A POSTROUTING -o {{ wan_iface }} -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -o {{ wan_iface }} -j MASQUERADE
+
+{% for c in wg_clients %}
+[Peer]
+# {{ c.name }}
+PublicKey = {{ wg_keys[c.name ~ '_public'] }}
+AllowedIPs = {{ c.ip }}/32
+
+{% endfor %}

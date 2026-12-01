@@ -1,0 +1,14 @@
+---
+wg_interface: wg0
+wg_port: 51820
+wg_network: "10.8.0"
+wg_server_ip: "{{ wg_network }}.1"
+wg_client_dns: "1.1.1.1"
+wg_clients:
+  - { name: client1, ip: "{{ wg_network }}.2" }
+  - { name: client2, ip: "{{ wg_network }}.3" }
+wg_all_peers: "{{ ['server'] + (wg_clients | map(attribute='name') | list) }}"
+wan_iface: "{{ ansible_facts['default_ipv4']['interface'] }}"
+
+prometheus_retention: 7d
+grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') | default(lookup('ansible.builtin.password', playbook_dir + '/credentials/grafana_admin length=20 chars=ascii_letters,digits'), true) }}"

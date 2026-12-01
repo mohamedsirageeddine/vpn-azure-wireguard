@@ -1,0 +1,171 @@
+---
+- name: Monitoring du VPN (Prometheus + node_exporter + Grafana)
+  hosts: vpn
+  become: true
+
+  tasks:
+    - name: Installer Prometheus et node_exporter
+      ansible.builtin.apt:
+        name: [prometheus, prometheus-node-exporter]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Dossier du collecteur textfile
+      ansible.builtin.file:
+        path: /var/lib/prometheus/node-exporter
+        state: directory
+        mode: "0755"
+
+    - name: node_exporter en local uniquement + collecteur textfile
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-node-exporter
+        content: |
+          ARGS="--web.listen-address=127.0.0.1:9100 --collector.textfile.directory=/var/lib/prometheus/node-exporter"
+        mode: "0644"
+      notify: Redemarrer node_exporter
+
+    - name: Prometheus en local uniquement + retention
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus
+        content: |
+          ARGS="--web.listen-address=127.0.0.1:9090 --storage.tsdb.retention.time={{ prometheus_retention }}"
+        mode: "0644"
+      notify: Redemarrer Prometheus
+
+    - name: Dossier des regles d'alerte
+      ansible.builtin.file:
+        path: /etc/prometheus/rules
+        state: directory
+        mode: "0755"
+
+    - name: Regles d'alerte Prometheus
+      ansible.builtin.copy:
+        src: files/vpn-rules.yml
+        dest: /etc/prometheus/rules/vpn.yml
+        mode: "0644"
+        validate: promtool check rules %s
+      notify: Redemarrer Prometheus
+
+    - name: Configuration Prometheus
+      ansible.builtin.template:
+        src: templates/prometheus.yml.j2
+        dest: /etc/prometheus/prometheus.yml
+        mode: "0644"
+        validate: promtool check config %s
+      notify: Redemarrer Prometheus
+
+    - name: Script de metriques WireGuard
+      ansible.builtin.template:
+        src: templates/wg-metrics.sh.j2
+        dest: /usr/local/bin/wg-metrics.sh
+        mode: "0755"
+
+    - name: Collecte des metriques WireGuard chaque minute
+      ansible.builtin.cron:
+        name: wireguard-metrics
+        job: /usr/local/bin/wg-metrics.sh
+        user: root
+
+    - name: Dossier des cles apt
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Cle GPG Grafana
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg.key
+        dest: /etc/apt/keyrings/grafana.asc
+        mode: "0644"
+
+    - name: Depot Grafana
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+
+    - name: Installer Grafana
+      ansible.builtin.apt:
+        name: grafana
+        state: present
+        update_cache: true
+
+    - name: Secrets Grafana (ecoute sur l'IP VPN uniquement)
+      ansible.builtin.template:
+        src: templates/grafana.env.j2
+        dest: /etc/grafana/grafana.env
+        owner: root
+        group: grafana
+        mode: "0640"
+      no_log: true
+      notify: Redemarrer Grafana
+
+    - name: Dossier override systemd Grafana
+      ansible.builtin.file:
+        path: /etc/systemd/system/grafana-server.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Grafana demarre apres wg0 et lit ses secrets
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/grafana-server.service.d/override.conf
+        content: |
+          [Unit]
+          After=wg-quick@{{ wg_interface }}.service
+          Wants=wg-quick@{{ wg_interface }}.service
+
+          [Service]
+          EnvironmentFile=/etc/grafana/grafana.env
+        mode: "0644"
+      notify: Redemarrer Grafana
+
+    - name: Source de donnees Prometheus dans Grafana
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/datasources/prometheus.yml
+        content: |
+          apiVersion: 1
+          datasources:
+            - name: Prometheus
+              type: prometheus
+              access: proxy
+              url: http://127.0.0.1:9090
+              isDefault: true
+        owner: root
+        group: grafana
+        mode: "0640"
+      notify: Redemarrer Grafana
+
+    - name: Activer et demarrer les services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [prometheus-node-exporter, prometheus, grafana-server]
+
+  handlers:
+    - name: Redemarrer node_exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter
+        state: restarted
+
+    - name: Redemarrer Prometheus
+      ansible.builtin.systemd:
+        name: prometheus
+        state: restarted
+
+    - name: Redemarrer Grafana
+      ansible.builtin.systemd:
+        name: grafana-server
+        state: restarted
+        daemon_reload: true
+
+  post_tasks:
+    - name: Premiere collecte WireGuard
+      ansible.builtin.command: /usr/local/bin/wg-metrics.sh
+      changed_when: false
+
+    - name: Acces Grafana
+      ansible.builtin.debug:
+        msg: "VPN actif -> http://{{ wg_server_ip }}:3000 (admin / mot de passe : cat credentials/grafana_admin)"
