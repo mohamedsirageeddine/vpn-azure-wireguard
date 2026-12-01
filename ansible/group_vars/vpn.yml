@@ -7,6 +7,7 @@ wg_client_dns: "1.1.1.1"
 wg_clients:
   - { name: client1, ip: "{{ wg_network }}.2" }
   - { name: client2, ip: "{{ wg_network }}.3" }
+  - { name: client3, ip: "{{ wg_network }}.4" }
 wg_all_peers: "{{ ['server'] + (wg_clients | map(attribute='name') | list) }}"
 wan_iface: "{{ ansible_facts['default_ipv4']['interface'] }}"
 
